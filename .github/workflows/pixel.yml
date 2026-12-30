@@ -156,6 +156,62 @@ jobs:
             -e CONFIG_KSU_SUSFS_OPEN_REDIRECT \
             -e CONFIG_KSU_SUSFS_SUS_MAP
 
+          # Permissive SELinux: keep CONFIG_SECURITY_SELINUX_DEVELOP=y so the kernel
+          # boots permissive and the enforce toggle exists, then patch the kernel to
+          # ignore runtime requests (Android init) that switch it back to enforcing.
+          ./scripts/config --file out/.config \
+            -e CONFIG_SECURITY_SELINUX \
+            -e CONFIG_SECURITY_SELINUX_DEVELOP
+
+          python3 - <<'PYEOF'
+          import re
+          import sys
+          from pathlib import Path
+
+          ok = True
+          selinuxfs = Path("security/selinux/selinuxfs.c")
+          if selinuxfs.is_file():
+              src = selinuxfs.read_text(encoding="utf-8", errors="ignore")
+              if "PERMISSIVE_SELINUX_FORCE" not in src:
+                  new, n = re.subn(
+                      r"([ \t]*new_value[ \t]*=[ \t]*!!new_value[ \t]*;)",
+                      r"\1\n\t/* PERMISSIVE_SELINUX_FORCE: never allow switching SELinux to enforcing */\n\tnew_value = 0;",
+                      src,
+                      count=1,
+                  )
+                  if n:
+                      selinuxfs.write_text(new, encoding="utf-8")
+                      print("Patched sel_write_enforce for permissive SELinux")
+                  else:
+                      ok = False
+                      print("ERROR: sel_write_enforce pattern not found", file=sys.stderr)
+          else:
+              ok = False
+              print("ERROR: security/selinux/selinuxfs.c not found", file=sys.stderr)
+
+          hooks = Path("security/selinux/hooks.c")
+          if hooks.is_file():
+              src = hooks.read_text(encoding="utf-8", errors="ignore")
+              if "PERMISSIVE_SELINUX_FORCE" not in src:
+                  new, n = re.subn(
+                      r"enforcing_set\(&selinux_state,\s*selinux_enforcing_boot\s*\);",
+                      "/* PERMISSIVE_SELINUX_FORCE */ enforcing_set(&selinux_state, false);",
+                      src,
+                      count=1,
+                  )
+                  if n:
+                      hooks.write_text(new, encoding="utf-8")
+                      print("Patched selinux_init for permissive SELinux")
+                  else:
+                      ok = False
+                      print("ERROR: selinux_init enforcing_set pattern not found", file=sys.stderr)
+          else:
+              ok = False
+              print("ERROR: security/selinux/hooks.c not found", file=sys.stderr)
+
+          sys.exit(0 if ok else 1)
+          PYEOF
+
           case "$LTO_MODE" in
             thin)
               ./scripts/config --file out/.config -d CONFIG_LTO_NONE -e CONFIG_LTO_CLANG_THIN -d CONFIG_LTO_CLANG_FULL
@@ -181,7 +237,7 @@ jobs:
             echo "| Kconfig / Metadata | Resolved Value |"
             echo "| :--- | :--- |"
             echo "| \`UTS_RELEASE\` | \`${UTS_REL}\` |"
-            for sym in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_LTO_CLANG_THIN CONFIG_LTO_CLANG_FULL CONFIG_LOCALVERSION; do
+            for sym in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_LTO_CLANG_THIN CONFIG_LTO_CLANG_FULL CONFIG_SECURITY_SELINUX_DEVELOP CONFIG_LOCALVERSION; do
               val=$(grep -E "^${sym}=" out/.config || echo "not set")
               echo "| \`${sym}\` | \`${val}\` |"
             done

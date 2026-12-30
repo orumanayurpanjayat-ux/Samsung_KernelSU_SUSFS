@@ -706,6 +706,25 @@ jobs:
           fi
           echo "Verified built kernel image: $IMAGE_FOUND"
 
+      - name: Verify SELinux permissive patches are applied
+        if: inputs.build_type == 'Bazel'
+        run: |
+          KERNEL_ROOT="${KERNEL_ROOT:-${COMMON:-$GITHUB_WORKSPACE/$CONFIG/kernel_platform/common}}"
+          OK=0
+          for root in "$KERNEL_ROOT" "$GITHUB_WORKSPACE/$CONFIG/kernel_platform/msm-kernel"; do
+            [ -d "$root" ] || continue
+            if grep -q "PERMISSIVE_SELINUX_FORCE" "$root/security/selinux/selinuxfs.c" 2>/dev/null \
+               && grep -q "PERMISSIVE_SELINUX_FORCE" "$root/security/selinux/hooks.c" 2>/dev/null \
+               && grep -q "^CONFIG_SECURITY_SELINUX_DEVELOP=y" "$root/arch/arm64/configs/gki_defconfig" 2>/dev/null; then
+              echo "SELinux permissive patches and CONFIG_SECURITY_SELINUX_DEVELOP=y present in $root"
+              OK=1
+            fi
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "::error::SELinux permissive patches were not applied to the kernel tree"
+            exit 1
+          fi
+
       - name: Verify root driver is present in the kernel image
         if: env.ROOT_PROVIDER != 'clean'
         run: |
@@ -788,6 +807,7 @@ jobs:
           echo "- **Kernel Version**: ${KERNEL_VER}" >> build_summary.md
           echo "- **Kernel Name**: Normie-Kernel" >> build_summary.md
           echo "- **Root Provider**: ${ROOT_PROVIDER}" >> build_summary.md
+          echo "- **SELinux**: Permissive (enforcing switch blocked)" >> build_summary.md
           if [[ "${{ inputs.bbg }}" == "true" ]]; then
             echo "- **BBG**: Enabled" >> build_summary.md
           else

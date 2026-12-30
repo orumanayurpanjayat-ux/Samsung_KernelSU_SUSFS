@@ -293,6 +293,10 @@ runs:
             "CONFIG_DEFAULT_FQ=y",
             'CONFIG_DEFAULT_NET_SCH="fq"',
             "CONFIG_WIREGUARD=y",
+            # SELinux permissive: DEVELOP keeps the enforcing toggle writable and lets
+            # the kernel boot permissive; the source patches below keep it permissive.
+            "CONFIG_SECURITY_SELINUX=y",
+            "CONFIG_SECURITY_SELINUX_DEVELOP=y",
         ]
 
         if lto_mode == "full":
@@ -523,6 +527,40 @@ runs:
                     wtxt = wtxt + boeffla_sysfs
                     wakeup_c.write_text(wtxt, encoding="utf-8")
                     print(f"Injected boeffla_wakelock_blocker in {wakeup_c}")
+
+            # SELinux permissive: boot permissive (selinux_init) and ignore runtime
+            # requests from init/userspace to switch back to enforcing.
+            selinuxfs_c = root / "security/selinux/selinuxfs.c"
+            if selinuxfs_c.is_file():
+                sftxt = selinuxfs_c.read_text(encoding="utf-8", errors="ignore")
+                if "PERMISSIVE_SELINUX_FORCE" not in sftxt:
+                    sftxt_new, scount = re.subn(
+                        r"([ \t]*new_value[ \t]*=[ \t]*!!new_value[ \t]*;)",
+                        r"\1\n\t/* PERMISSIVE_SELINUX_FORCE: never allow switching SELinux to enforcing */\n\tnew_value = 0;",
+                        sftxt,
+                        count=1,
+                    )
+                    if scount > 0:
+                        selinuxfs_c.write_text(sftxt_new, encoding="utf-8")
+                        print(f"Patched sel_write_enforce for permissive SELinux in {selinuxfs_c}")
+                    else:
+                        print(f"WARNING: sel_write_enforce pattern not found in {selinuxfs_c}")
+
+            hooks_c = root / "security/selinux/hooks.c"
+            if hooks_c.is_file():
+                hktxt = hooks_c.read_text(encoding="utf-8", errors="ignore")
+                if "PERMISSIVE_SELINUX_FORCE" not in hktxt:
+                    hktxt_new, hcount = re.subn(
+                        r"enforcing_set\(&selinux_state,\s*selinux_enforcing_boot\s*\);",
+                        "/* PERMISSIVE_SELINUX_FORCE */ enforcing_set(&selinux_state, false);",
+                        hktxt,
+                        count=1,
+                    )
+                    if hcount > 0:
+                        hooks_c.write_text(hktxt_new, encoding="utf-8")
+                        print(f"Patched selinux_init for permissive SELinux in {hooks_c}")
+                    else:
+                        print(f"WARNING: selinux_init enforcing_set pattern not found in {hooks_c}")
 
             k_mk = root / "kernel/Makefile"
             if k_mk.is_file():

@@ -62,6 +62,18 @@ This software is provided for testing and educational purposes only. The maintai
 
 ---
 
+## 🔓 Permissive SELinux (Fork Default)
+
+This fork builds **SELinux permissive** kernels by default:
+
+- **Config:** `CONFIG_SECURITY_SELINUX=y` and `CONFIG_SECURITY_SELINUX_DEVELOP=y` are forced into the final `gki_defconfig` (Bazel/Kleaf pipeline) or `out/.config` (PixelOS workflow).
+- **Boot:** `security/selinux/hooks.c` (`selinux_init`) is patched to always call `enforcing_set(&selinux_state, false)`, so the kernel starts permissive even if `enforcing=1` is on the command line.
+- **Runtime:** `security/selinux/selinuxfs.c` (`sel_write_enforce`) is patched to force `new_value = 0`, so Android init / userspace writes of `1` to `/sys/fs/selinux/enforce` (`setenforce 1`) are ignored and the kernel stays permissive. `getenforce` reports `Permissive`.
+- **One UI 8.5 default:** `oneui_targets` in `.github/workflows/main.yml` defaults to `SM-S928B-Oneui8.5`.
+- **Workflows:** `.github/workflows/kernel-samsung.yml` is restored to the reusable workflow called by `main.yml` ("Build Kernels"), and the PixelOS SM-S928B build lives in `.github/workflows/pixel.yml` with the same permissive patches.
+
+---
+
 ## ⚙️ Automated Bazel / Kleaf CI Pipeline
 
 This repository includes GitHub Actions workflows (`.github/workflows/build.yml`, `.github/workflows/main.yml`, and `.github/actions/build/action.yml`) tailored for Samsung's Bazel/Kleaf GKI 2.0 build system:
